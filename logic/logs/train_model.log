@@ -1,0 +1,78 @@
+2026-03-24 11:07:46,117 - train_model - INFO - Starting training pipeline...
+2026-03-24 11:09:35,560 - train_model - INFO - Starting training pipeline...
+2026-03-24 11:09:39,069 - train_model - INFO - Initializing Random Forest Classifier...
+2026-03-24 11:09:39,069 - train_model - INFO - Training the model... (this may take a while depending on dataset size)
+2026-03-24 11:09:42,746 - train_model - INFO - Training completed.
+2026-03-24 11:09:42,747 - train_model - INFO - Evaluating the model on the test set...
+2026-03-24 11:09:42,849 - train_model - INFO - Model Accuracy: 1.0000
+2026-03-24 11:10:21,082 - train_model - INFO - Starting training pipeline...
+2026-03-24 11:10:25,053 - train_model - INFO - Initializing Random Forest Classifier...
+2026-03-24 11:10:25,054 - train_model - INFO - Training the model... (this may take a while depending on dataset size)
+2026-03-24 11:10:28,967 - train_model - INFO - Training completed.
+2026-03-24 11:10:28,968 - train_model - INFO - Evaluating the model on the test set...
+2026-03-24 11:10:29,059 - train_model - INFO - Model Accuracy: 1.0000
+2026-03-24 11:10:29,096 - train_model - INFO - 
+Classification Report:
+              precision    recall  f1-score   support
+
+           0       1.00      1.00      1.00     87892
+           1       1.00      1.00      1.00     12108
+
+    accuracy                           1.00    100000
+   macro avg       1.00      1.00      1.00    100000
+weighted avg       1.00      1.00      1.00    100000
+
+2026-03-24 11:10:29,097 - train_model - INFO - Generating visualizations...
+2026-03-24 11:10:30,436 - train_model - INFO - Saved trained model to models/traffic_model.pkl
+2026-03-24 11:10:30,436 - train_model - INFO - Pipeline finished successfully.
+2026-03-24 11:11:09,629 - train_model - INFO - Starting training pipeline...
+2026-03-24 11:11:12,933 - train_model - INFO - Initializing Random Forest Classifier...
+2026-03-24 11:11:12,933 - train_model - INFO - Training the model... (this may take a while depending on dataset size)
+2026-03-24 11:11:16,431 - train_model - INFO - Training completed.
+2026-03-24 11:11:16,433 - train_model - INFO - Evaluating the model on the test set...
+2026-03-24 11:11:16,521 - train_model - INFO - Model Accuracy: 1.0000
+2026-03-24 11:11:16,555 - train_model - INFO - 
+Classification Report:
+              precision    recall  f1-score   support
+
+           0       1.00      1.00      1.00     87892
+           1       1.00      1.00      1.00     12108
+
+    accuracy                           1.00    100000
+   macro avg       1.00      1.00      1.00    100000
+weighted avg       1.00      1.00      1.00    100000
+
+2026-03-24 11:11:16,557 - train_model - INFO - Generating visualizations...
+2026-03-24 11:11:17,391 - train_model - INFO - Saved trained model to models/traffic_model.pkl
+2026-03-24 11:11:17,392 - train_model - INFO - Pipeline finished successfully.
+2026-03-24 23:23:02,989 - train_model - INFO - Starting training pipeline...
+2026-03-24 23:23:03,952 - train_model - INFO - Comparing multiple machine learning models...
+2026-03-24 23:23:03,952 - train_model - INFO - -> Baseline Training Logistic Regression...
+2026-03-24 23:23:06,899 - train_model - INFO - Logistic Regression completed with Baseline Accuracy: 0.9465
+2026-03-24 23:23:06,899 - train_model - INFO - -> Baseline Training Decision Tree...
+2026-03-24 23:23:07,123 - train_model - INFO - Decision Tree completed with Baseline Accuracy: 0.9902
+2026-03-24 23:23:07,124 - train_model - INFO - -> Baseline Training Random Forest...
+2026-03-24 23:23:07,587 - train_model - INFO - Random Forest completed with Baseline Accuracy: 0.9939
+2026-03-24 23:23:07,587 - train_model - INFO - -> Baseline Training K-Nearest Neighbors...
+2026-03-24 23:23:08,281 - train_model - INFO - K-Nearest Neighbors completed with Baseline Accuracy: 0.9915
+2026-03-24 23:23:08,281 - train_model - INFO - -> Baseline Training Support Vector Machine...
+2026-03-24 23:23:08,686 - train_model - INFO - Support Vector Machine completed with Baseline Accuracy: 0.9469
+2026-03-24 23:23:08,686 - train_model - INFO - -> Baseline Training Neural Network...
+2026-03-24 23:23:30,546 - train_model - INFO - Neural Network completed with Baseline Accuracy: 0.9914
+2026-03-24 23:23:30,877 - train_model - INFO - 
+--- Model Comparison Complete. Winner: Random Forest (0.9939) ---
+2026-03-24 23:23:30,877 - train_model - INFO - Starting GridSearchCV tuning for the winning model: Random Forest
+2026-03-24 23:23:38,177 - train_model - INFO - Best hyperparameters found: {'max_depth': 20, 'n_estimators': 50}
+2026-03-24 23:23:38,209 - train_model - INFO - Tuned Model Accuracy: 0.9952
+2026-03-24 23:23:38,249 - train_model - INFO - 
+Classification Report (Tuned Model):
+              precision    recall  f1-score   support
+
+           0       0.99      1.00      1.00      8795
+           1       1.00      0.96      0.98      1205
+
+    accuracy                           1.00     10000
+   macro avg       1.00      0.98      0.99     10000
+weighted avg       1.00      1.00      1.00     10000
+
+2026-03-24 23:23:38,822 - train_model - INFO - Successfully saved heavily tuned Random Forest to models/traffic_model.pkl
