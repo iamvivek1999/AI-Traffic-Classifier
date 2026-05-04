@@ -1,4 +1,0 @@
-2026-03-24 23:30:07,336 - live_sniffer - INFO - Starting PyShark capture on Wi-Fi
-2026-03-24 23:30:07,339 - live_sniffer - ERROR - Failed to start PyShark: TShark not found. Try adding its location to the configuration file. Searched these paths: ['C:\\Program Files\\Wireshark\\tshark.exe', 'C:\\Program Files (x86)\\Wireshark\\tshark.exe', 'C:\\Program Files\\Wireshark\\tshark.exe']
-2026-03-24 23:33:10,103 - live_sniffer - INFO - Starting PyShark capture on Wi-Fi
-2026-03-24 23:33:10,106 - live_sniffer - ERROR - Failed to start PyShark: TShark not found. Try adding its location to the configuration file. Searched these paths: ['C:\\Program Files\\Wireshark\\tshark.exe', 'C:\\Program Files (x86)\\Wireshark\\tshark.exe', 'C:\\Program Files\\Wireshark\\tshark.exe']

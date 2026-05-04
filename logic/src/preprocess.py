@@ -3,6 +3,7 @@ import numpy as np
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler, LabelEncoder
 import joblib
+import json
 import os
 from src.utils import setup_logger
 
@@ -48,6 +49,12 @@ def load_and_preprocess_data(filepath, test_size=0.2, random_state=42, sample_si
     X = df.drop(columns=[target_col])
     y = df[target_col]
 
+    # Drop 'Attack' — it is a target-derived binary indicator, not a real flow feature.
+    # Including it would cause label leakage and make the model useless on live traffic.
+    if 'Attack' in X.columns:
+        X = X.drop(columns=['Attack'])
+        logger.info("Dropped 'Attack' column from features (label-leakage prevention).")
+
     # Encoding categorical features (e.g. IPs, specific flags if kept as strings)
     cat_cols = X.select_dtypes(include=['object']).columns
     for col in cat_cols:
@@ -71,12 +78,21 @@ def load_and_preprocess_data(filepath, test_size=0.2, random_state=42, sample_si
     X = pd.DataFrame(X_selected, columns=kept_features)
     logger.info(f"Features remaining after selection: {X.shape[1]}")
 
+    # ── Save the feature contract ──────────────────────────────────────────────
+    # Authoritative ordered list of columns the scaler/model expects at inference.
+    # live_predict.py loads this file to validate and reorder live features.
+    os.makedirs(os.path.join(BASE_DIR, 'models'), exist_ok=True)
+    feature_contract_path = os.path.join(BASE_DIR, 'models/feature_names.json')
+    with open(feature_contract_path, 'w') as f:
+        json.dump(list(kept_features), f, indent=2)
+    logger.info(f"Saved feature contract ({len(kept_features)} features) -> models/feature_names.json")
+    # ──────────────────────────────────────────────────────────────────────────
+
     # Encoding the target label
     label_encoder = LabelEncoder()
     y_encoded = label_encoder.fit_transform(y)
     
     # Save the label encoder to interpret predictions later
-    os.makedirs(os.path.join(BASE_DIR, 'models'), exist_ok=True)
     joblib.dump(label_encoder, os.path.join(BASE_DIR, 'models/label_encoder.pkl'))
     logger.info("Saved LabelEncoder to models/label_encoder.pkl")
     
@@ -90,6 +106,12 @@ def load_and_preprocess_data(filepath, test_size=0.2, random_state=42, sample_si
     scaler = StandardScaler()
     X_train_scaled = scaler.fit_transform(X_train)
     X_test_scaled = scaler.transform(X_test)
+    
+    # Clip extreme values that would overflow float32 (e.g. from outliers in flow-based datasets)
+    # This fixes sklearn tree-based models which internally cast to float32
+    float32_max = np.finfo(np.float32).max
+    X_train_scaled = np.clip(X_train_scaled, -float32_max, float32_max)
+    X_test_scaled = np.clip(X_test_scaled, -float32_max, float32_max)
     
     # Save the scaler for inference script
     joblib.dump(scaler, os.path.join(BASE_DIR, 'models/scaler.pkl'))
