@@ -13,13 +13,13 @@ Build an end-to-end **AI-powered Intrusion Detection & Prevention System (IDS/IP
 3. **Extracts** 40 statistical features per flow matching the NF-CSE-CIC-IDS2018-V2 training schema
 4. **Classifies** each flow as *Benign* or a specific attack type using a trained Random Forest model
 5. **Blocks** malicious source IPs automatically via the Windows Firewall (`netsh`)
-6. **Logs** every decision to a CSV file consumed by a live Streamlit dashboard
+6. **Logs** every decision to a CSV file streamed live to a **Next.js dashboard** via FastAPI + Server-Sent Events
 
 Designed for use in **academic lab environments** only. Run only on networks you own or have explicit authorisation to monitor.
 
 ---
 
-## Final Architecture
+## Architecture
 
 ```
  NIC (live)  OR  Synthetic flows (--test)
@@ -40,10 +40,13 @@ Designed for use in **academic lab environments** only. Run only on networks you
  flow_logger.py         ← append row to logs/live_predictions.csv
          │
          ▼
- dashboard.py           ← Streamlit, reads CSV, auto-refreshes 4s
+ api_server.py          ← FastAPI: REST + SSE endpoints (port 8000)
          │
          ▼
- http://localhost:8501  →  🔴 Live Monitoring page
+ frontend/              ← Next.js 16 app (port 3000)
+         ├── 🔴 Live Monitoring   — SSE-driven real-time table + charts
+         ├── 📂 Batch Prediction  — file upload → offline inference
+         └── 📊 Model Performance — training graph images
 ```
 
 ---
@@ -53,14 +56,20 @@ Designed for use in **academic lab environments** only. Run only on networks you
 ```
 AI-Traffic-Classifier/
 ├── dataset/                          # Place NF-CSE-CIC-IDS2018-V2.csv here
-│   └── NF-CSE-CIC-IDS2018-V2.csv
+├── frontend/                         # Next.js 16 + TypeScript dashboard
+│   ├── src/app/
+│   │   ├── page.tsx                  # SPA — Live Monitoring / Batch / Performance tabs
+│   │   ├── globals.css               # Premium light-theme design system
+│   │   ├── layout.tsx                # Root layout (Inter font, SEO meta)
+│   │   └── api-types.ts              # TypeScript types for API responses
+│   └── package.json
 ├── logic/                            # Core ML + capture engine
-│   ├── main.py                       # CLI entry point (train / extract / predict / dashboard)
+│   ├── main.py                       # CLI entry point (--train / --extract / --predict / --dashboard)
+│   ├── api_server.py                 # FastAPI server — REST + SSE endpoints
 │   ├── live_capture.py               # Live capture, test mode, predict & block orchestrator
 │   ├── live_predict.py               # Loads model artifacts, validates & runs inference → (label, confidence)
 │   ├── firewall_blocker.py           # Safe Windows Firewall blocking (dry-run by default)
 │   ├── flow_logger.py                # Thread-safe CSV writer → logs/live_predictions.csv
-│   ├── dashboard.py                  # Streamlit dashboard (Live Monitoring / Batch / Performance)
 │   ├── models/                       # Auto-generated on --train
 │   │   ├── traffic_model.pkl
 │   │   ├── scaler.pkl
@@ -71,12 +80,12 @@ AI-Traffic-Classifier/
 │   │   ├── train_model.py
 │   │   ├── predict.py
 │   │   ├── feature_extraction.py
-│   │   ├── block_ip.py               # Low-level netsh wrapper (IPBlocker)
+│   │   ├── block_ip.py
 │   │   ├── visualize.py
 │   │   └── utils.py
 │   ├── results/graphs/               # Confusion matrix, ROC, feature importance plots
 │   ├── logs/
-│   │   └── live_predictions.csv      # Live flow log (written by capture, read by dashboard)
+│   │   └── live_predictions.csv      # Live flow log (written by capture, read by API)
 │   └── pcap/
 └── requirements.txt
 ```
@@ -88,6 +97,10 @@ AI-Traffic-Classifier/
 ```bash
 # Python 3.10+ required
 pip install -r requirements.txt
+
+# Node.js 18+ required for frontend
+cd frontend
+npm install
 
 # For live capture only — install Npcap:
 # https://npcap.com/#download  (check "WinPcap API-compatible Mode")
@@ -112,6 +125,41 @@ What happens:
 
 ---
 
+## How to Run the Dashboard (Recommended)
+
+Run **three terminals** simultaneously:
+
+```bash
+# Terminal 1 — FastAPI backend
+cd logic
+python -m uvicorn api_server:app --reload --port 8000
+
+# Terminal 2 — Next.js frontend
+cd frontend
+npm run dev
+# Opens http://localhost:3000
+
+# Terminal 3 — Generate traffic data
+cd logic
+python live_capture.py --test      # safe synthetic flows (no admin needed)
+python live_capture.py --live      # real packets (Npcap + Admin required)
+```
+
+Or use the CLI shortcut (starts only the API server):
+```bash
+cd logic
+python main.py --dashboard
+```
+
+**Dashboard tabs:**
+| Tab | What it shows |
+|---|---|
+| 🔴 Live Monitoring | SSE-streamed KPI cards, alert table, bar charts — updates in real time |
+| 📂 Batch Prediction | Drag-and-drop PCAP/CSV upload → offline inference results |
+| 📊 Model Performance | Confusion matrix, ROC curve, feature importance, model comparison |
+
+---
+
 ## How to Run Live Capture
 
 > ⚠️ Only capture on networks you own or have explicit authorisation to monitor.
@@ -130,20 +178,6 @@ python live_capture.py --live
 python live_capture.py --live --iface "Wi-Fi"
 python live_capture.py --live --iface "Ethernet"
 ```
-
----
-
-## How to Run the Dashboard
-
-```bash
-cd logic
-streamlit run dashboard.py
-# Opens http://localhost:8501
-# Navigate to: 🔴 Live Monitoring
-```
-
-The dashboard auto-refreshes every 4 seconds and reads `logs/live_predictions.csv`.
-Start the capture engine first, then open the dashboard in a separate terminal.
 
 ---
 
@@ -172,6 +206,19 @@ Rules created are named `AI-Traffic-Block-<ip>` and appear in Windows Defender F
 > - Only enable `DRY_RUN = False` on your **own isolated lab machine**.
 > - The firewall blocking module has a built-in safety whitelist (loopback, gateway, own IPs) to prevent self-blocking.
 > - Never deploy this tool on production or shared networks without proper authorisation.
+
+---
+
+## API Endpoints (`api_server.py` — port 8000)
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/status` | Health check — log file existence + row count |
+| `GET` | `/api/live?limit=200` | Last N rows of `live_predictions.csv` as JSON |
+| `GET` | `/api/live/stream` | SSE stream — pushes new rows as they appear |
+| `POST` | `/api/batch` | Upload PCAP/CSV → run `predict_traffic()` → return JSON |
+| `GET` | `/api/performance` | Base64-encoded training graph images |
+| `GET` | `/docs` | Interactive Swagger UI |
 
 ---
 
@@ -264,13 +311,23 @@ ValueError: Feature mismatch — N MISSING feature(s): [...]
 **Fix:** Re-train the model with `python main.py --train ...` to regenerate `models/feature_names.json`.  
 The contract must match between training and inference.
 
-### Dashboard shows "No live traffic predictions yet"
+### Dashboard shows "No live traffic yet"
 **Fix:** Start the capture engine first:
 ```bash
 python live_capture.py --test   # or --live
 ```
-The dashboard reads `logs/live_predictions.csv` which is created on the first flow.  
+The frontend polls `api_server.py` which reads `logs/live_predictions.csv`.  
 If the file exists but is empty, delete it and re-run the capture.
+
+### Frontend can't reach API
+```
+⚠ Cannot reach API at http://localhost:8000
+```
+**Fix:** Start the FastAPI server in a separate terminal:
+```bash
+cd logic
+python -m uvicorn api_server:app --reload --port 8000
+```
 
 ### Wrong interface for live capture
 **Fix:** List your interfaces and pass the correct name:
@@ -285,12 +342,10 @@ Then: `python live_capture.py --live --iface "YourInterfaceName"`
 ## Requirements
 
 ```
-pandas
-scikit-learn
-joblib
-scapy
-streamlit
-pyshark
-numpy
-Pillow
+# Python (logic/)
+pandas · numpy · scikit-learn · scapy · matplotlib · seaborn
+joblib · fastapi · uvicorn[standard] · python-multipart · pyshark
+
+# Node.js (frontend/)
+next@16 · react@19 · typescript
 ```

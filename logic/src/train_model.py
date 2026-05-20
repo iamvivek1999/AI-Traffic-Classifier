@@ -27,11 +27,11 @@ def train_and_evaluate(dataset_path):
         return
 
     models = {
-        "Logistic Regression": LogisticRegression(max_iter=1000, n_jobs=-1),
-        "Decision Tree": DecisionTreeClassifier(random_state=42),
-        "Random Forest": RandomForestClassifier(n_estimators=50, random_state=42, n_jobs=-1),
+        "Logistic Regression": LogisticRegression(max_iter=1000, n_jobs=-1, class_weight='balanced'),
+        "Decision Tree": DecisionTreeClassifier(random_state=42, class_weight='balanced'),
+        "Random Forest": RandomForestClassifier(n_estimators=50, random_state=42, n_jobs=-1, class_weight='balanced'),
         "K-Nearest Neighbors": KNeighborsClassifier(n_jobs=-1),
-        "Support Vector Machine": LinearSVC(random_state=42, max_iter=2000),
+        "Support Vector Machine": LinearSVC(random_state=42, max_iter=2000, class_weight='balanced'),
         "Neural Network": MLPClassifier(hidden_layer_sizes=(32, 16), max_iter=200, random_state=42)
     }
 

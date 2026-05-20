@@ -1,14 +1,18 @@
 # DEMO_STEPS.md — AI Traffic Classifier Demo Guide
 
-> A complete walkthrough for demonstrating the project in an academic or lab setting.
-> All steps are safe and require no special hardware beyond a Windows PC with Python 3.10+.
+> A complete walkthrough for demonstrating the project in an academic or lab setting.  
+> All steps are safe and require no special hardware beyond a Windows PC with Python 3.10+ and Node.js 18+.
 
 ---
 
 ## Prerequisites
 
 ```bash
+# Python dependencies
 pip install -r requirements.txt
+
+# Frontend dependencies
+cd frontend && npm install
 ```
 
 For live mode only: install **Npcap** from https://npcap.com/#download  
@@ -38,13 +42,15 @@ python main.py --train ..\dataset\NF-CSE-CIC-IDS2018-V2.csv
 ```
 
 **Output files created:**
-- `models/traffic_model.pkl` — the trained Random Forest classifier
-- `models/scaler.pkl` — the StandardScaler fitted on training data
+- `models/traffic_model.pkl` — trained Random Forest classifier
+- `models/scaler.pkl` — StandardScaler fitted on training data
 - `models/label_encoder.pkl` — maps numeric classes to label strings
-- `models/feature_names.json` — the 40-column feature contract (critical)
+- `models/feature_names.json` — 40-column feature contract (critical)
 - `results/graphs/confusion_matrix.png`
 - `results/graphs/feature_importance.png`
 - `results/graphs/model_comparison.png`
+- `results/graphs/roc_curve.png`
+- `results/graphs/correlation_matrix.png`
 
 ---
 
@@ -58,8 +64,8 @@ python live_capture.py --test
 ```
 
 **What happens:**
-- 8 synthetic flows are pushed through the full predict → block → log pipeline
-- Flow types included:
+- 8 synthetic flows go through the full predict → block → log pipeline
+- Flow types:
   - ✅ Benign HTTP (port 80, normal packet count)
   - ✅ Benign DNS (UDP port 53, 2 packets)
   - ✅ Benign HTTPS (port 443, TLS-like)
@@ -73,7 +79,6 @@ python live_capture.py --test
 ```
 [INFO]  TEST MODE — processing 8 synthetic flows
 [INFO] --- [1/8] Synthetic flow: Benign HTTP ---
-[INFO] Flow completed: 203.0.113.10 -> 192.168.1.100  [proto=6  pkts=18  bytes=9216]
 [INFO] [PREDICTION] 203.0.113.10 -> 192.168.1.100 : Benign  (conf=0.976)
 ...
 [WARNING] [ALERT] Malicious flow detected: 45.33.32.156 -> 192.168.1.100
@@ -82,26 +87,43 @@ python live_capture.py --test
 [INFO]  TEST MODE complete. Check logs/live_predictions.csv
 ```
 
-**Output file:** `logs/live_predictions.csv` — 8 rows written, one per flow.
+**Output:** `logic/logs/live_predictions.csv` — 8 rows written.
 
 ---
 
-## Step 3 — Open the Dashboard
+## Step 3 — Start the Dashboard
 
-Open a **second terminal**, leave the first one running (or it has finished for test mode).
+Open **two additional terminals** (keep Terminal 1 from Step 2 free for capture):
 
+**Terminal 2 — API backend:**
 ```bash
 cd logic
-streamlit run dashboard.py
+python -m uvicorn api_server:app --reload --port 8000
 ```
 
-Browser opens automatically at **http://localhost:8501**
+Expected output:
+```
+INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+INFO:     Application startup complete.
+```
 
-Navigate to: **🔴 Live Monitoring**
+**Terminal 3 — Next.js frontend:**
+```bash
+cd frontend
+npm run dev
+```
 
-**What you'll see:**
+Open your browser at **http://localhost:3000**
 
-| Metric | Value (example) |
+---
+
+## Step 4 — Explore the Dashboard
+
+### 🔴 Live Monitoring Tab
+
+**What you'll see after running test mode:**
+
+| Metric card | Value (example) |
 |---|---|
 | Total Flows | 8 |
 | Benign | 4 |
@@ -109,18 +131,36 @@ Navigate to: **🔴 Live Monitoring**
 | Blocked / Dry-run | 4 |
 | Last Seen | timestamp |
 
-- **Label Distribution** bar chart — shows breakdown of prediction labels
-- **Top Malicious Source IPs** bar chart — shows which IPs triggered alerts
-- **Latest 50 Flows** table:
-  - 🟢 Green rows = benign (`action_taken: allowed`)
-  - 🔴 Red rows = malicious (`action_taken: dry_run_block` or `blocked`)
+- **Traffic Label Distribution** — bar chart of prediction labels
+- **Top Malicious Source IPs** — bar chart (if any malicious flows exist)
+- **Malicious & Blocked Flows** — alert table with colour-coded badges
+- **Latest 50 Flows** — full flow table, malicious rows highlighted in rose
 
-> Re-run `python live_capture.py --test` in the first terminal to add more rows.  
-> The dashboard refreshes every 4 seconds automatically.
+> Re-run `python live_capture.py --test` to add more rows — the dashboard updates automatically via SSE (no page refresh needed).
+
+### 📂 Batch Prediction Tab
+
+1. Click the drop zone or drag a `.csv` / `.pcap` / `.pcapng` file onto it
+2. Click **▶ Run Prediction**
+3. Results appear as:
+   - Label distribution bar chart
+   - Summary metric cards per label
+   - Full results table (first 200 rows)
+
+### 📊 Model Performance Tab
+
+Displays the training evaluation graphs generated in Step 1:
+- Confusion Matrix
+- Feature Importance
+- Model Comparison
+- ROC Curve
+- Correlation Matrix
+
+If no graphs exist yet, shows an empty state with the train command.
 
 ---
 
-## Step 4 — Run Live Mode (Requires Npcap + Admin)
+## Step 5 — Run Live Mode (Requires Npcap + Admin)
 
 > ⚠️ Only do this on a network you own or have permission to monitor.
 
@@ -142,22 +182,14 @@ To find your interface names:
 python -c "from scapy.all import get_if_list; print(get_if_list())"
 ```
 
-**What you'll see:**
-```
-[WARNING] LIVE MODE enabled. Ensure you have Administrator rights and Npcap installed.
-[INFO] Feature contract loaded: 40 features
-[INFO] Starting packet capture on all interfaces
-[INFO] Press Ctrl+C to stop.
-```
-
-Traffic will flow in real time. Flows are completed after **10 seconds of inactivity**.
-The dashboard updates as rows appear in the CSV.
+Traffic flows in real time. Flows complete after **10 seconds of inactivity**.  
+The dashboard Live Monitoring tab updates immediately as new rows stream in.
 
 Press `Ctrl+C` to stop.
 
 ---
 
-## Step 5 — Enable Dry-Run vs Real Blocking
+## Step 6 — Enable Dry-Run vs Real Blocking
 
 ### Current behaviour (DRY_RUN = True — default)
 
@@ -167,30 +199,23 @@ When a malicious flow is detected:
 [WARNING] [DRY-RUN] Would block 45.33.32.156 — set DRY_RUN=False in firewall_blocker.py to enable.
 ```
 
-The netsh command is **printed but not executed**. The CSV row gets `action_taken = dry_run_block`.
+The netsh command is **printed but not executed**. CSV row gets `action_taken = dry_run_block`.
 
 ### Enable real blocking (DRY_RUN = False)
 
 1. Open `logic/firewall_blocker.py`
-2. Find line 39 and change:
+2. Find line ~39 and change:
    ```python
-   # Before
-   DRY_RUN = True
-
-   # After
    DRY_RUN = False
    ```
 3. Run `live_capture.py --live` **as Administrator**
 
 When a malicious flow is detected:
 ```
-[WARNING] [ALERT] Malicious flow detected: 45.33.32.156 -> 192.168.1.100
 [WARNING] [BLOCKED] 45.33.32.156 added to firewall (inbound block).
 ```
 
-The rule `AI-Traffic-Block-45.33.32.156` appears in Windows Defender Firewall.
-
-**Verify the rule was created:**
+**Verify the rule:**
 ```powershell
 netsh advfirewall firewall show rule name=AI-Traffic-Block-45.33.32.156
 ```
@@ -202,13 +227,13 @@ netsh advfirewall firewall delete rule name=AI-Traffic-Block-45.33.32.156
 
 ---
 
-## Step 6 — Understanding the Output
+## Step 7 — Understanding the Output
 
 ### Console Log Legend
 
 | Prefix | Meaning |
 |---|---|
-| `[INFO] Flow completed:` | A flow timed out and was finalized |
+| `[INFO] Flow completed:` | A flow timed out and was finalised |
 | `[INFO] [PREDICTION]` | Model classified the flow |
 | `[WARNING] [ALERT]` | Malicious label detected |
 | `[WARNING] [BLOCKED]` | Firewall rule written (DRY_RUN=False) |
@@ -217,59 +242,52 @@ netsh advfirewall firewall delete rule name=AI-Traffic-Block-45.33.32.156
 | `[ERROR] [BLOCK FAILED]` | netsh command failed |
 | `[ERROR] [PREDICTION ERROR]` | Feature contract violation |
 
-### CSV Column Reference
+### Dashboard Badge Reference
 
-| Column | Description |
-|---|---|
-| `timestamp` | When the flow was finalized |
-| `src_ip` / `dst_ip` | Flow endpoints |
-| `src_port` / `dst_port` | Layer-4 ports |
-| `protocol` | `6`=TCP, `17`=UDP, `1`=ICMP |
-| `packet_count` | Total packets in this flow |
-| `total_bytes` | Total bytes transferred |
-| `flow_duration_ms` | Flow lifespan in milliseconds |
-| `prediction` | Model output label |
-| `confidence` | `predict_proba()` max value (0–1) |
-| `action_taken` | What the blocker did |
-
-### action_taken Values
-
-| Value | Description |
-|---|---|
-| `allowed` | Benign — no action taken |
-| `dry_run_block` | Malicious, DRY_RUN=True — simulated block |
-| `blocked` | Malicious, firewall rule written |
-| `already_blocked` | Rule for this IP already existed |
-| `skipped:loopback` | IP is 127.0.0.1 — never blocked |
-| `skipped:likely_gateway` | IP ends in .1 or .254 — never blocked |
-| `skipped:whitelisted` | Own machine IP — never blocked |
-| `error:...` | netsh command failed |
+| Badge | Colour | Meaning |
+|---|---|---|
+| `✓ allowed` | Green | Benign flow — no action |
+| `⚠️ dry-run` | Amber | Would block (DRY_RUN=True) |
+| `🚫 blocked` | Rose | Firewall rule written |
+| `🔁 already blocked` | Amber | Duplicate — rule already exists |
+| `↩ skipped` | Blue | Safety whitelist prevented block |
 
 ---
 
 ## Quick Reference — All Commands
 
 ```bash
-# Install
+# Install Python deps
 pip install -r requirements.txt
+
+# Install frontend deps
+cd frontend && npm install
 
 # Train
 cd logic
 python main.py --train ..\dataset\NF-CSE-CIC-IDS2018-V2.csv
 
 # Test mode (safe, no admin)
+cd logic
 python live_capture.py --test
-python live_capture.py            # same as --test
+python live_capture.py             # same as --test
 
-# Dashboard
-streamlit run dashboard.py
+# API backend
+cd logic
+python -m uvicorn api_server:app --reload --port 8000
+
+# Frontend
+cd frontend
+npm run dev                        # http://localhost:3000
 
 # Live capture (admin + Npcap)
+cd logic
 python live_capture.py --live
 python live_capture.py --live --iface "Wi-Fi"
 
 # Help
 python live_capture.py --help
+python main.py --help
 ```
 
 ---
@@ -283,4 +301,5 @@ python live_capture.py --help
 | `The requested operation requires elevation` | Run as Administrator |
 | `Feature mismatch` ValueError | Re-run `--train` to regenerate `feature_names.json` |
 | Dashboard: "No live traffic yet" | Run `python live_capture.py --test` first |
+| `Cannot reach API at http://localhost:8000` | Start `uvicorn api_server:app --port 8000` |
 | Wrong interface | Run `python -c "from scapy.all import get_if_list; print(get_if_list())"` |

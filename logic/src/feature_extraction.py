@@ -17,78 +17,115 @@ def extract_features_from_pcap(pcap_path, output_csv):
 
     try:
         from scapy.utils import PcapReader
+        # Try to use fast pcap reader if available (wireshark/tshark not required, but scapy has optimizations)
+        # We will keep using PcapReader but process it efficiently.
     except ImportError:
         logger.error("Scapy is not completely installed.")
         return None
 
     logger.info("Streaming packets iteratively to natively prevent Denial of Service (Memory Exhaustion)...")
 
+    # Import the exact feature mapping logic used in live monitoring
+    import sys
+    sys.path.insert(0, BASE_DIR)
+    from live_capture import convert_flow_to_features
+
     flows = {}
+    packet_count = 0
     try:
         with PcapReader(pcap_path) as pcap_reader:
             for pkt in pcap_reader:
-                if IP in pkt:
-                    src_ip = pkt[IP].src
-                    dst_ip = pkt[IP].dst
-                    proto = pkt[IP].proto
-                    length = len(pkt)
-                    timestamp = float(pkt.time)
-                    
-                    src_port, dst_port, tcp_flags = 0, 0, 0
-                    if TCP in pkt:
-                        src_port = pkt[TCP].sport
-                        dst_port = pkt[TCP].dport
-                        tcp_flags = int(pkt[TCP].flags)
-                    elif UDP in pkt:
-                        src_port = pkt[UDP].sport
-                        dst_port = pkt[UDP].dport
-                    
-                    # Flow signature
-                    flow_key = tuple(sorted([f"{src_ip}:{src_port}", f"{dst_ip}:{dst_port}"]) + [proto])
-                    
-                    if flow_key not in flows:
-                        flows[flow_key] = {
-                            'Src IP': src_ip,
-                            'Dst IP': dst_ip,
-                            'Src Port': src_port,
-                            'Dst Port': dst_port,
-                            'Protocol': proto,
-                            'Packets per Flow': 0,
-                            'Bytes per Flow': 0,
-                            'TCP Flags': 0,
-                            'First Time': timestamp,
-                            'Last Time': timestamp,
-                            'Packet Length (Max)': length,
-                            'Packet Length (Min)': length
-                        }
-                    
-                    f = flows[flow_key]
-                    f['Packets per Flow'] += 1
-                    f['Bytes per Flow'] += length
-                    f['TCP Flags'] |= tcp_flags
-                    f['Last Time'] = max(f['Last Time'], timestamp)
-                    f['First Time'] = min(f['First Time'], timestamp)
-                    f['Packet Length (Max)'] = max(f['Packet Length (Max)'], length)
-                    f['Packet Length (Min)'] = min(f['Packet Length (Min)'], length)
+                packet_count += 1
+                if packet_count % 10000 == 0:
+                    logger.info(f"Processed {packet_count} packets...")
+                
+                if IP not in pkt:
+                    continue
+
+                src       = pkt[IP].src
+                dst       = pkt[IP].dst
+                proto     = pkt[IP].proto
+                length    = len(pkt)
+                timestamp = float(pkt.time)
+
+                sport, dport, tcp_flags = 0, 0, 0
+
+                if TCP in pkt:
+                    sport     = pkt[TCP].sport
+                    dport     = pkt[TCP].dport
+                    tcp_flags = int(pkt[TCP].flags)
+                elif UDP in pkt:
+                    sport = pkt[UDP].sport
+                    dport = pkt[UDP].dport
+
+                # To match live_capture exactly, we need ICMP layer
+                icmp_type = 0
+                if proto == 1 and pkt.haslayer('ICMP'):
+                    icmp_type = int(pkt['ICMP'].type)
+
+                flow_key = (src, dst, sport, dport, proto)
+
+                if flow_key not in flows:
+                    flows[flow_key] = {
+                        "src_ip":         src,
+                        "dst_ip":         dst,
+                        "src_port":       sport,
+                        "dst_port":       dport,
+                        "protocol":       proto,
+                        "packet_count":   0,
+                        "total_bytes":    0,
+                        "max_pkt_len":    0,
+                        "min_pkt_len":    float("inf"),
+                        "tcp_flags_or":   0,
+                        "icmp_type":      0,
+                        "hist_0_128":     0,
+                        "hist_128_256":   0,
+                        "hist_256_512":   0,
+                        "hist_512_1024":  0,
+                        "hist_1024_1514": 0,
+                        "start_time":     timestamp,
+                        "last_time":      timestamp,
+                    }
+
+                flow = flows[flow_key]
+                flow["packet_count"]  += 1
+                flow["total_bytes"]   += length
+                flow["last_time"]      = timestamp
+                flow["tcp_flags_or"]  |= tcp_flags
+                if icmp_type:
+                    flow["icmp_type"]  = icmp_type
+
+                if length > flow["max_pkt_len"]:
+                    flow["max_pkt_len"] = length
+                if length < flow["min_pkt_len"]:
+                    flow["min_pkt_len"] = length
+
+                if length <= 128:
+                    flow["hist_0_128"]     += 1
+                elif length <= 256:
+                    flow["hist_128_256"]   += 1
+                elif length <= 512:
+                    flow["hist_256_512"]   += 1
+                elif length <= 1024:
+                    flow["hist_512_1024"]  += 1
+                else:
+                    flow["hist_1024_1514"] += 1
+
     except Exception as e:
         logger.error(f"Error reading PCAP streaming loop: {e}")
         return None
 
-    for f in flows.values():
-        duration = f['Last Time'] - f['First Time']
-        f['Flow Duration'] = duration
-        
-        f['Average Packet Size'] = f['Bytes per Flow'] / f['Packets per Flow'] if f['Packets per Flow'] > 0 else 0
-        
-        if f['Packets per Flow'] > 1:
-            f['Inter-arrival Time'] = duration / (f['Packets per Flow'] - 1)
-        else:
-            f['Inter-arrival Time'] = 0.0
+    # Convert all raw flows to the exact 40-feature model schema
+    final_features_list = []
+    for raw_flow in flows.values():
+        feat_dict = convert_flow_to_features(raw_flow)
+        final_features_list.append(feat_dict)
 
-        del f['First Time']
-        del f['Last Time']
+    if not final_features_list:
+        logger.warning("No IP flows found in PCAP.")
+        return None
 
-    df = pd.DataFrame.from_dict(flows, orient='index')
+    df = pd.DataFrame(final_features_list)
     
     os.makedirs(os.path.dirname(output_csv) if os.path.dirname(output_csv) else '.', exist_ok=True)
     df.to_csv(output_csv, index=False)

@@ -1,87 +1,62 @@
 # Project Info — AI-Powered Network Traffic Classifier
 
-> Living document. Updated after every development session.
-> Last updated: 2026-05-04
+> Living document. Updated after every development session.  
+> Last updated: 2026-05-05
 
 ---
 
 ## What This Project Does
 
-This is a **real-time AI-powered Intrusion Detection & Prevention System (IDS/IPS)**.
+A **real-time AI-powered Intrusion Detection & Prevention System (IDS/IPS)** for Windows.
 
-It watches all network traffic on a Windows machine, groups packets into flows, runs each flow through a trained machine learning model to classify it as **benign or malicious**, and then **automatically blocks the source IP** via the Windows Firewall if a threat is detected.
+It watches network traffic, groups packets into flows, classifies each flow using a trained Random Forest model, automatically blocks malicious source IPs via the Windows Firewall, and streams all decisions live to a **Next.js web dashboard** via a FastAPI backend.
 
 ---
 
-## System Flow Diagram
+## Full System Flow Diagram
 
 ```
- Network Interface (NIC)
+ Network Interface (NIC)  OR  Synthetic Flows (--test)
          │
-         │  raw packets
+         │  raw packets / synthetic dicts
          ▼
  ┌───────────────────┐
  │  live_capture.py  │  ← Scapy sniff loop (packet_handler)
- │                   │
- │  packet_handler() │  ← called per packet
- │    • extract 5-tuple (src_ip, dst_ip, sport, dport, proto)
- │    • update flow dict:
- │        packet_count, total_bytes, max/min pkt len,
- │        TCP flags OR, ICMP type, size histogram buckets
+ │                   │    • extract 5-tuple
+ │  flow_monitor()   │    • accumulate per-flow stats
+ │  (daemon thread)  │    • evict flows idle >= 10 s
  └──────────┬────────┘
-            │
-            │  every 2 seconds
-            ▼
- ┌───────────────────┐
- │  flow_monitor()   │  ← background daemon thread
- │  (background      │
- │   thread)         │  • sweeps all active flows
- │                   │  • if flow idle >= 10 seconds → "complete"
- └──────────┬────────┘
-            │
             │  completed flow dict
             ▼
  ┌──────────────────────────┐
- │  convert_flow_to_        │
- │  features(flow)          │  ← in live_capture.py
- │                          │
- │  Maps raw flow stats     │
- │  → 40-column feature     │
- │    dict (NF-CIC schema)  │
+ │  convert_flow_to_        │  ← in live_capture.py
+ │  features(flow)          │
+ │                          │    Maps raw flow stats
+ │                          │    → 40-column feature dict
+ │                          │      (NF-CSE-CIC-IDS2018-V2 schema)
  └──────────┬───────────────┘
-            │
             │  feature dict (40 columns)
             ▼
  ┌──────────────────────────┐
  │  live_predict.py         │
- │                          │
  │  predict_flow(features)  │
- │    1. validate() — check │
- │       all 40 cols exist  │
- │    2. reorder to exact   │
- │       training order     │
+ │    1. validate() — all   │
+ │       40 cols present    │
+ │    2. reorder columns    │
  │    3. scaler.transform() │
  │    4. model.predict()    │
- │    5. label_encoder.     │
- │       inverse_transform()│
- │    → label string        │
+ │    5. label_encoder      │
+ │       .inverse_transform │
+ │    → (label, confidence) │
  └──────────┬───────────────┘
             │
-            │  prediction label
-            ▼
- ┌──────────────────────────┐
- │  is_malicious_label()?   │  ← in firewall_blocker.py
- │                          │
- │  benign / normal /       │
- │  unknown / '0' → NO      │
- │  anything else   → YES   │
- └──────────┬───────────────┘
-            │
-       YES  │  malicious
+    ┌───────┴────────┐
+    │ is_malicious?  │
+    └───────┬────────┘
+            │ YES
             ▼
  ┌──────────────────────────┐
  │  firewall_blocker.py     │
- │                          │
  │  block_ip(src_ip)        │
  │    safety checks:        │
  │    • loopback?     skip  │
@@ -92,16 +67,38 @@ It watches all network traffic on a Windows machine, groups packets into flows, 
  │                          │
  │  DRY_RUN=True  → log     │
  │  DRY_RUN=False → netsh   │
- └──────────────────────────┘
+ └──────────┬───────────────┘
+            │  action_taken string
+            ▼
+ ┌──────────────────────────┐
+ │  flow_logger.py          │
+ │  append_flow(...)        │  → logs/live_predictions.csv
+ └──────────┬───────────────┘
             │
             ▼
- Windows Firewall
- (inbound block rule added)
+ ┌──────────────────────────┐
+ │  api_server.py           │  ← FastAPI (port 8000)
+ │                          │
+ │  GET  /api/live/stream   │  ← SSE — tails CSV every 2s
+ │  GET  /api/live          │  ← last N rows as JSON
+ │  POST /api/batch         │  ← file upload → predict_traffic()
+ │  GET  /api/performance   │  ← base64 graph images
+ │  GET  /api/status        │  ← health check
+ └──────────┬───────────────┘
+            │
+            ▼
+ ┌──────────────────────────┐
+ │  frontend/ (port 3000)   │  ← Next.js 16 + TypeScript
+ │                          │
+ │  🔴 Live Monitoring      │  ← SSE hook, KPI cards, tables
+ │  📂 Batch Prediction     │  ← drag-drop upload, results
+ │  📊 Model Performance    │  ← graph image gallery
+ └──────────────────────────┘
 ```
 
 ---
 
-## Data Flow — Training Pipeline
+## Training Pipeline
 
 ```
 dataset/NF-CSE-CIC-IDS2018-V2.csv   (270 MB, 3M+ rows)
@@ -119,7 +116,6 @@ dataset/NF-CSE-CIC-IDS2018-V2.csv   (270 MB, 3M+ rows)
    • LabelEncoder.fit(y) → save label_encoder.pkl
    • train/test split (80/20, stratified)
    • StandardScaler.fit(X_train) → save scaler.pkl
-   • clip float32 overflow values
          │
          ▼
  src/train_model.py
@@ -146,12 +142,12 @@ dataset/NF-CSE-CIC-IDS2018-V2.csv   (270 MB, 3M+ rows)
 
 | File | Role |
 |---|---|
-| `logic/main.py` | CLI entry point — `--train`, `--extract`, `--predict`, `--dashboard` |
+| `logic/main.py` | CLI entry — `--train`, `--extract`, `--predict`, `--dashboard` (launches uvicorn) |
+| `logic/api_server.py` | FastAPI backend — REST + SSE endpoints consumed by the Next.js frontend |
 | `logic/live_capture.py` | Packet capture, flow aggregation, feature extraction, predict+block+log orchestration |
 | `logic/live_predict.py` | Loads saved artifacts, validates 40-col contract, runs inference, returns `(label, confidence)` |
 | `logic/firewall_blocker.py` | Safe IP blocking facade — dry-run by default, full safety whitelist |
-| `logic/flow_logger.py` | Thread-safe CSV appender — writes one row per flow to `logs/live_predictions.csv` |
-| `logic/dashboard.py` | Streamlit UI — **Live Monitoring** (auto-refresh), **Batch Prediction**, **Model Performance** |
+| `logic/flow_logger.py` | Thread-safe CSV appender — one row per flow to `logs/live_predictions.csv` |
 | `logic/src/preprocess.py` | Dataset cleaning, feature selection, scaler fitting, contract save |
 | `logic/src/train_model.py` | Multi-model comparison, hyperparameter tuning, artifact saving |
 | `logic/src/block_ip.py` | Low-level `IPBlocker` class — netsh subprocess wrapper |
@@ -160,14 +156,17 @@ dataset/NF-CSE-CIC-IDS2018-V2.csv   (270 MB, 3M+ rows)
 | `logic/src/visualize.py` | Matplotlib/Seaborn chart generators |
 | `logic/src/utils.py` | Shared `setup_logger()` factory |
 | `logic/models/feature_names.json` | **Single source of truth** for feature column order |
+| `frontend/src/app/page.tsx` | Next.js SPA — three-tab dashboard (Live / Batch / Performance) |
+| `frontend/src/app/globals.css` | Premium light-theme design system |
+| `frontend/src/app/api-types.ts` | TypeScript types for all API responses |
 
 ---
 
 ## Feature Contract
 
-The model was trained on **40 features** from the NF-CSE-CIC-IDS2018-V2 schema (after `Attack` and zero-variance columns are removed).
+The model was trained on **40 features** from the NF-CSE-CIC-IDS2018-V2 schema.
 
-`models/feature_names.json` is written at the end of every training run and read by `live_predict.py` at startup. This is the **single source of truth** that prevents training/inference mismatches.
+`models/feature_names.json` is written at the end of every training run and read by `live_predict.py` at startup — it is the **single source of truth** preventing training/inference mismatches.
 
 ### Feature Categories
 
@@ -192,6 +191,43 @@ The model was trained on **40 features** from the NF-CSE-CIC-IDS2018-V2 schema (
 | `DRY_RUN` | `firewall_blocker.py` | `True` | `False` = write real firewall rules |
 | `BENIGN_LABELS` | `firewall_blocker.py` | `{benign, normal, unknown, 0}` | Labels that do NOT trigger a block |
 | `sample_size` | `preprocess.py` | `50000` | Rows loaded from CSV for training |
+| `API_PORT` | `api_server.py` via CLI | `8000` | FastAPI server port |
+
+---
+
+## API Reference (`api_server.py`)
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/status` | Health check — `log_exists`, `row_count` |
+| `GET` | `/api/live?limit=200` | Last N rows of CSV as JSON array |
+| `GET` | `/api/live/stream` | SSE — sends new rows every 2 s |
+| `POST` | `/api/batch` | Multipart upload → `predict_traffic()` → JSON |
+| `GET` | `/api/performance` | Graph images as base64 PNG data-URIs |
+| `GET` | `/docs` | Swagger interactive API docs |
+
+---
+
+## Frontend — Next.js Dashboard
+
+**Stack:** Next.js 16 · React 19 · TypeScript · Vanilla CSS (no Tailwind, no component library)
+
+**Theme:** Premium light (slate white `#f0f4f8` + indigo `#4f46e5` accent + rose threat colour)
+
+**Tabs:**
+
+| Tab | Data source | Refresh |
+|---|---|---|
+| 🔴 Live Monitoring | `GET /api/live/stream` (SSE) | Real-time (server push) |
+| 📂 Batch Prediction | `POST /api/batch` | On upload |
+| 📊 Model Performance | `GET /api/performance` | On tab open |
+
+**Live Monitoring shows:**
+- 5 KPI metric cards (Total / Benign / Malicious / Blocked / Last Seen)
+- Malicious & Blocked flows alert table (last 20)
+- Traffic label distribution bar chart
+- Top malicious source IPs bar chart
+- Latest 50 flows full table
 
 ---
 
@@ -220,8 +256,7 @@ The model was trained on **40 features** from the NF-CSE-CIC-IDS2018-V2 schema (
 | Bidirectional flow merging | Not yet | Current flows are unidirectional (src→dst) |
 | IPv6 support | Not yet | IP layer check is IPv4-only |
 | Auto-unblock after timeout | Not yet | `IPBlocker` supports `duration_minutes` param |
-| Alert persistence / DB logging | Not yet | Logs go to `logic/logs/` files only |
-| Dashboard live mode | Not yet | Dashboard reads static results, not live stream |
+| Alert persistence / DB logging | Not yet | Logs go to `logic/logs/` CSV only |
 
 ---
 
@@ -244,7 +279,14 @@ The model was trained on **40 features** from the NF-CSE-CIC-IDS2018-V2 schema (
 | 2026-05-04 | `flow_logger.py` — new shared CSV writer module (thread-safe, auto-header) |
 | 2026-05-04 | `live_predict.py` v3 — returns `(label, confidence)` tuple with `predict_proba` |
 | 2026-05-04 | `live_capture.py` v5 — appends one CSV row per flow via `flow_logger.append_flow()` |
-| 2026-05-04 | `dashboard.py` v2 — Live Monitoring page: metrics, label chart, top-IP chart, styled table, 4s auto-refresh |
-| 2026-05-04 | `live_capture.py` v6 — `TEST_MODE` flag, 8 SYNTHETIC_FLOWS, `run_test_mode()`, argparse `--test`/`--live`/`--iface` CLI |
-| 2026-05-04 | `README.md` — full rewrite: objective, architecture diagram, all run commands, DRY_RUN guide, safety warning, troubleshooting section |
-| 2026-05-04 | `DEMO_STEPS.md` — new 6-step demo guide: train → test → dashboard → live → blocking → output explanation |
+| 2026-05-04 | `dashboard.py` v2 — Streamlit dashboard (Live Monitoring, Batch, Performance) |
+| 2026-05-04 | `live_capture.py` v6 — TEST_MODE flag, 8 SYNTHETIC_FLOWS, argparse CLI |
+| 2026-05-04 | Light/dark theme toggle added to Streamlit dashboard |
+| 2026-05-05 | **Streamlit removed** — replaced with Next.js 16 + TypeScript frontend |
+| 2026-05-05 | `api_server.py` — new FastAPI backend (REST + SSE endpoints) |
+| 2026-05-05 | `main.py` updated — `--dashboard` now launches uvicorn instead of streamlit |
+| 2026-05-05 | `requirements.txt` updated — `streamlit` → `fastapi`, `uvicorn[standard]`, `python-multipart` |
+| 2026-05-05 | `frontend/` — full Next.js SPA with premium light theme (Inter + indigo palette) |
+| 2026-05-05 | Hydration mismatch fixed — `suppressHydrationWarning` on `<body>` |
+| 2026-05-05 | Cleanup — removed `dashboard.py`, boilerplate SVGs, unused `capture.py` |
+| 2026-05-05 | `README.md` + `info.md` rewritten to reflect new architecture |

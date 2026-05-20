@@ -5,5 +5,7 @@ scapy
 matplotlib
 seaborn
 joblib
-streamlit
+fastapi
+uvicorn[standard]
+python-multipart
 pyshark
